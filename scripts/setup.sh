@@ -17,7 +17,7 @@ apt install -qqy --no-install-recommends \
     dnsmasq-base \
     hostapd \
     iptables \
-    libconfig9 \
+    libconfig11 \
     locales \
     modemmanager \
     netcat-traditional \
@@ -38,3 +38,4 @@ passwd -d root
 
 echo user:1::::/home/user:/bin/bash | newusers
 echo 'user ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/user
+
