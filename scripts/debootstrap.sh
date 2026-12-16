@@ -3,8 +3,31 @@
 CHROOT=${CHROOT=$(pwd)/rootfs}
 RELEASE=${RELEASE=stable}
 HOST_NAME=${HOST_NAME=openstick-debian}
+# device tree used by extlinux, e.g. yiming-uz801v3 or thwc-ufi001c
+BOARD=${BOARD:-yiming-uz801v3}
+# kernel package (postmarketOS / Nura). Set KERNEL_SHA256 to pin it.
+KERNEL_URL=${KERNEL_URL:-https://mirror.postmarketos.org/postmarketos/v24.06/aarch64/linux-postmarketos-qcom-msm8916-6.6-r5.apk}
+KERNEL_SHA256=${KERNEL_SHA256:-}
 
-rm -rf ${CHROOT}
+case "${BOARD}" in
+    *[!a-z0-9-]*|"") echo "Invalid BOARD: ${BOARD}" >&2; exit 1 ;;
+esac
+
+[ -n "${CHROOT}" ] && [ "${CHROOT}" != "/" ] || { echo "Refusing CHROOT=${CHROOT}" >&2; exit 1; }
+
+# unmount leftovers from an earlier failed run, so rm -rf can never
+# descend into the host's /dev, /run, /proc or /sys through bind mounts
+umount_chroot() {
+    for a in run dev/pts dev sys proc; do
+        if mountpoint -q "${CHROOT}/${a}" 2>/dev/null; then
+            umount -l "${CHROOT}/${a}" || true
+        fi
+    done
+}
+umount_chroot
+trap umount_chroot EXIT
+
+rm -rf --one-file-system ${CHROOT}
 
 debootstrap --foreign --arch arm64 \
     --keyring /usr/share/keyrings/debian-archive-keyring.gpg ${RELEASE} ${CHROOT}
@@ -29,9 +52,7 @@ cp scripts/setup.sh ${CHROOT}
 chroot ${CHROOT} qemu-aarch64-static /bin/sh -c /setup.sh
 
 # cleanup
-for a in proc sys dev/pts dev run; do
-    umount ${CHROOT}/${a}
-done;
+umount_chroot
 
 rm -f ${CHROOT}/setup.sh
 echo -n > ${CHROOT}/root/.bash_history
@@ -54,15 +75,36 @@ cat << EOF > ${CHROOT}/etc/udev/rules.d/99-nm-usb0.rules
 SUBSYSTEM=="net", ACTION=="add|change|move", ENV{DEVTYPE}=="gadget", ENV{NM_UNMANAGED}="0"
 EOF
 
-# install kernel
-wget -O - http://mirror.postmarketos.org/postmarketos/v24.06/aarch64/linux-postmarketos-qcom-msm8916-6.6-r5.apk \
-    | tar xkzf - -C ${CHROOT} --exclude=.PKGINFO --exclude=.SIGN* 2>/dev/null
+# install kernel: download over https to a file, verify, then unpack
+KERNEL_APK=$(mktemp)
+wget -O ${KERNEL_APK} "${KERNEL_URL}"
+ACTUAL_SHA256=$(sha256sum ${KERNEL_APK} | cut -d' ' -f1)
+echo "Kernel package: ${KERNEL_URL}"
+echo "Kernel SHA256:  ${ACTUAL_SHA256}"
+if [ -n "${KERNEL_SHA256}" ]; then
+    echo "${KERNEL_SHA256}  ${KERNEL_APK}" | sha256sum -c -
+else
+    echo "WARNING: KERNEL_SHA256 not set, kernel package is not verified." >&2
+    echo "         Pin it with KERNEL_SHA256=${ACTUAL_SHA256}" >&2
+fi
+tar xkzf ${KERNEL_APK} -C ${CHROOT} --exclude=.PKGINFO --exclude=.SIGN* 2>/dev/null || true
+rm -f ${KERNEL_APK}
+[ -f ${CHROOT}/boot/vmlinuz ] || { echo "Kernel not installed" >&2; exit 1; }
 
 mkdir -p ${CHROOT}/boot/extlinux
 cp configs/extlinux.conf ${CHROOT}/boot/extlinux
 
 # copy custom dtb's
 cp dtbs/* ${CHROOT}/boot/dtbs/qcom
+
+# select the device tree for this board
+[ -f ${CHROOT}/boot/dtbs/qcom/msm8916-${BOARD}.dtb ] || {
+    echo "No device tree msm8916-${BOARD}.dtb. Available:" >&2
+    ls ${CHROOT}/boot/dtbs/qcom/ | grep msm8916 >&2
+    exit 1
+}
+sed -i "s|^fdt .*|fdt /dtbs/qcom/msm8916-${BOARD}.dtb|" ${CHROOT}/boot/extlinux/extlinux.conf
+echo "extlinux: $(grep ^fdt ${CHROOT}/boot/extlinux/extlinux.conf)"
 
 # create missing directory
 mkdir -p ${CHROOT}/lib/firmware/msm-firmware-loader
