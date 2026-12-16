@@ -29,8 +29,29 @@ trap umount_chroot EXIT
 
 rm -rf --one-file-system ${CHROOT}
 
+# The build host's debian-archive-keyring can be older than the current
+# Debian stable. Fetch the Debian 13 (trixie) keys from ftp-master and
+# accept them only if their fingerprints match the published ones
+# (https://ftp-master.debian.org/keys.html).
+KEYDIR=$(mktemp -d)
+export GNUPGHOME=${KEYDIR}/gnupg
+mkdir -m 700 ${GNUPGHOME}
+for k in archive-key-13.asc archive-key-13-security.asc release-13.asc; do
+    wget -q -O ${KEYDIR}/${k} https://ftp-master.debian.org/keys/${k}
+done
+gpg --show-keys --with-colons ${KEYDIR}/*.asc | awk -F: '/^fpr/ {print $10}' > ${KEYDIR}/fprs
+for fpr in 04B54C3CDCA79751B16BC6B5225629DF75B188BD \
+           5E04A1E3223A19A20706E20F9904613D4CCE68C6; do
+    grep -qx ${fpr} ${KEYDIR}/fprs || { echo "Debian key ${fpr} not found or fingerprint mismatch" >&2; exit 1; }
+done
+grep -q '762F67A0B2C39DE4$' ${KEYDIR}/fprs || { echo "Debian 13 release key not found" >&2; exit 1; }
+cat ${KEYDIR}/*.asc | gpg --dearmor > ${KEYDIR}/debian-13.gpg
+DEBIAN_KEYRING=${KEYDIR}/debian-keyring.gpg
+cat /usr/share/keyrings/debian-archive-keyring.gpg ${KEYDIR}/debian-13.gpg > ${DEBIAN_KEYRING}
+unset GNUPGHOME
+
 debootstrap --foreign --arch arm64 \
-    --keyring /usr/share/keyrings/debian-archive-keyring.gpg ${RELEASE} ${CHROOT}
+    --keyring ${DEBIAN_KEYRING} ${RELEASE} ${CHROOT}
 
 cp $(which qemu-aarch64-static) ${CHROOT}/usr/bin
 
