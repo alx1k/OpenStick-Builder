@@ -2,6 +2,15 @@ name: Build
 
 on:
   workflow_dispatch:
+    inputs:
+      board:
+        description: 'Device tree (msm8916-<board>.dtb), e.g. yiming-uz801v3, thwc-ufi001c, thwc-uf896'
+        required: true
+        default: 'yiming-uz801v3'
+      kernel_sha256:
+        description: 'Optional SHA256 of the kernel .apk (leave empty on first build; the log prints it)'
+        required: false
+        default: ''
 
 jobs:
   build:
@@ -22,7 +31,10 @@ jobs:
         run: sudo sh -e scripts/extract_fw.sh
 
       - name: Create rootfs
-        run: sudo sh -e scripts/debootstrap.sh
+        env:
+          BOARD: ${{ inputs.board }}
+          KERNEL_SHA256: ${{ inputs.kernel_sha256 }}
+        run: sudo --preserve-env=BOARD,KERNEL_SHA256 sh -e scripts/debootstrap.sh
 
       - name: Build gadget-tool
         run: sudo sh -e scripts/build_gt.sh
@@ -33,5 +45,5 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: openstick-debian
+          name: openstick-debian-${{ inputs.board }}
           path: files/*
