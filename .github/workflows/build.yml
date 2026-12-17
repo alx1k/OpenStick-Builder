@@ -4,17 +4,24 @@ on:
   workflow_dispatch:
     inputs:
       board:
-        description: 'Device tree (msm8916-<board>.dtb), e.g. yiming-uz801v3, thwc-ufi001c, thwc-uf896'
+        description: 'Board (device tree msm8916-<board>.dtb). UFI001B/UFI001C = thwc-ufi001c'
+        type: choice
         required: true
-        default: 'yiming-uz801v3'
+        default: 'thwc-ufi001c'
+        options:
+          - thwc-ufi001c
+          - yiming-uz801v3
+          - thwc-uf896
+          - jz01-45-v33
+          - fy-mf800
       kernel_sha256:
-        description: 'Optional SHA256 of the kernel .apk (leave empty on first build; the log prints it)'
+        description: 'SHA256 of the kernel .apk (empty = not verified; the log prints it)'
         required: false
-        default: ''
+        default: '8166387eaca9189ff923e635857afb272886b433925a1a7a172d4ed2bab4baa9'
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v4
